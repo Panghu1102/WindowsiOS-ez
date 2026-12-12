@@ -180,9 +180,17 @@ void winios_jit_install_trap_handler(void) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 bool winios_jit_is_debugger_attached(void) {
+    return winios_jit_debugger_status() == 1;
+}
+
+int32_t winios_jit_debugger_status(void) {
     uint32_t flags = 0;
-    return syscall(169 /* SYS_csops */, getpid(), 0 /* CS_OPS_STATUS */, &flags, sizeof flags) == 0 &&
-           (flags & 0x10000000u) != 0; /* CS_DEBUGGED */
+    if (syscall(169 /* SYS_csops */, getpid(), 0 /* CS_OPS_STATUS */, &flags, sizeof flags) != 0) {
+        int error = errno;
+        WINIOS_LOG("CS_OPS_STATUS failed for pid %d: errno %d (%s)", getpid(), error, strerror(error));
+        return -1;
+    }
+    return (flags & 0x10000000u) != 0 ? 1 : 0; /* CS_DEBUGGED */
 }
 #pragma clang diagnostic pop
 

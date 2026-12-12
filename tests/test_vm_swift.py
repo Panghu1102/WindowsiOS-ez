@@ -25,6 +25,7 @@ class SwiftFoundationTests(unittest.TestCase):
             "VirtualMachine", "InstallationDraft", "WindowsImageMetadata",
             "WindowsMediaRepository", "WindowsDownload", "PreparedDisk", "NetKVMDrivers", "WindowsUnattend",
             "ImportFiles", "InstallerAssets", "PairingFile",
+            "StikDebugRequest",
         ]
         with tempfile.TemporaryDirectory() as workspace:
             binary = Path(workspace) / "test-vm-foundation"
