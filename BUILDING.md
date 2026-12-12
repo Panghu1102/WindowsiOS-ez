@@ -1,5 +1,13 @@
 # Build and sign WindowsiOS-ez
 
+## Manual GitHub Actions build
+
+1. Open the repository's **Actions** tab, select **Build unsigned iOS IPA**, and choose **Run workflow**. The workflow is manual-only and runs on the native Apple Silicon `xcode-27` runner.
+2. The runner must provide exactly Xcode 27.2. The workflow checks the architecture, Xcode version, Homebrew tools and available resources before building, and stops with an explicit error if Xcode 27.2 is unavailable. It caches `ios/deps` using the dependency-preparation scripts, Xcode version and runner architecture; the build script also validates its own dependency-cache key.
+3. After a successful run, download **WindowsiOS-ez-unsigned-IPA** from the workflow run's **Artifacts** section. It contains `WindowsiOS-ez.ipa`, `WindowsiOS-ez.entitlements` and `SHA256SUMS`. Verify the downloaded files with `shasum -a 256 -c SHA256SUMS`.
+
+The IPA is unsigned and cannot be installed directly; sign it with an appropriate downstream workflow before installation. No Apple signing credentials are used by this build. On a failed run, available native dependency build logs are uploaded as **WindowsiOS-ez-build-diagnostics**. The workflow uses `scripts/build_unsigned_ipa.sh` for compilation, packaging, verification and checksums; it does not duplicate those build commands.
+
 ## Manual Codemagic build
 
 1. Connect the repository in Codemagic and use the YAML workflow **WindowsiOS-ez unsigned iOS IPA**. Leave automatic triggers and artifact publishing disabled.

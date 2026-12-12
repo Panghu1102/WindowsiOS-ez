@@ -21,7 +21,14 @@ python3 scripts/prepare_installer_assets.py
 ./scripts/build_ios_deps.sh
 make -j"$(sysctl -n hw.ncpu)" ios-lib
 for archive in build/ios/libwinvm.a ios/deps/lib/{libslirp,libglib-2.0,libintl,libpcre2-8,libffi,libudfread,libfatfs,libwim,libtpms,libcrypto}.a; do
-    test "$(xcrun lipo -archs "$archive")" = arm64
+    if ! architectures="$(xcrun lipo -archs "$archive")"; then
+        echo "Could not inspect static library architectures: $archive" >&2
+        exit 1
+    fi
+    if [ "$architectures" != arm64 ]; then
+        echo "Expected ARM64-only static library: $archive (found: ${architectures:-none})" >&2
+        exit 1
+    fi
 done
 
 xcodegen generate --spec ios/project.yml

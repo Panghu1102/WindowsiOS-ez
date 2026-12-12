@@ -1,0 +1,119 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build unsigned IPA
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      PATH: /opt/homebrew/bin:/opt/homebrew/sbin:/usr/bin:/bin:/usr/sbin:/sbin
+
+    steps:
+      - name: Check out repository and submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Synchronize and initialize submodules
+        run: |
+          set -euo pipefail
+          if ! git submodule sync --recursive; then
+            echo "::error::Could not synchronize Git submodules."
+            exit 1
+          fi
+          if ! git submodule update --init --recursive; then
+            echo "::error::Could not initialize Git submodules."
+            exit 1
+          fi
+
+      - name: Verify Apple Silicon and Xcode 27.2
+        run: |
+          set -euo pipefail
+          echo "=== Build environment ==="
+          sw_vers
+          architecture="$(uname -m)"
+          echo "CPU architecture: $architecture"
+          if [[ "$architecture" != "arm64" ]]; then
+            echo "::error::This build requires an Apple Silicon arm64 runner; found $architecture."
+            exit 1
+          fi
+          echo "Xcode selection: $(xcode-select -p)"
+          if ! xcode_output="$(xcodebuild -version 2>&1)"; then
+            echo "::error::Xcode is unavailable on this runner; Xcode 27.2 is required."
+            echo "$xcode_output"
+            exit 1
+          fi
+          echo "$xcode_output"
+          xcode_version="$(printf '%s\n' "$xcode_output" | sed -n '1s/^Xcode //p')"
+          if [[ "$xcode_version" != "27.2" ]]; then
+            echo "::error::Xcode 27.2 is required by scripts/build_unsigned_ipa.sh; runner provides '${xcode_version:-unknown}'. No fallback version will be used."
+            exit 1
+          fi
+          echo "Available disk space:"
+          df -h "$GITHUB_WORKSPACE"
+          echo "Installed memory:"
+          sysctl -n hw.memsize
+          echo "Memory statistics:"
+          vm_stat
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          if ! command -v brew >/dev/null 2>&1; then
+            echo "::error::Homebrew is missing from the Apple Silicon runner."
+            exit 1
+          fi
+          for formula in xcodegen meson ninja pkgconf autoconf automake libtool; do
+            if ! brew list --versions "$formula" >/dev/null 2>&1; then
+              echo "Installing missing Homebrew formula: $formula"
+              if ! brew install "$formula"; then
+                echo "::error::Could not install required Homebrew formula: $formula"
+                exit 1
+              fi
+            fi
+            if ! brew list --versions "$formula"; then
+              echo "::error::Required Homebrew formula is unavailable after installation: $formula"
+              exit 1
+            fi
+          done
+          for tool in xcodegen meson ninja pkg-config autoconf automake glibtoolize; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "::error::Required build tool '$tool' is not on PATH."
+              exit 1
+            fi
+            echo "$tool: $(command -v "$tool")"
+          done
+
+      - name: Restore iOS dependency cache
+        uses: actions/cache@v4
+        with:
+          path: ios/deps
+          key: ios-deps-${{ runner.os }}-${{ runner.arch }}-xcode-27.2-${{ hashFiles('scripts/build_ios_deps.sh', 'scripts/prepare_fatfs.sh', 'scripts/prepare_installer_assets.py', 'scripts/installer_assets.json') }}
+
+      - name: Build and verify unsigned IPA
+        run: bash scripts/build_unsigned_ipa.sh
+
+      - name: Upload unsigned IPA artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: WindowsiOS-ez-unsigned-IPA
+          path: |
+            build/artifacts/WindowsiOS-ez.ipa
+            build/artifacts/WindowsiOS-ez.entitlements
+            build/artifacts/SHA256SUMS
+
+      - name: Upload dependency build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: WindowsiOS-ez-build-diagnostics
+          path: work/ios_deps_build/**/*.log
+          if-no-files-found: ignore
