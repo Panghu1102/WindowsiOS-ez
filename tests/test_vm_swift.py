@@ -16,7 +16,6 @@ GENISOIMAGE = os.environ.get("GENISOIMAGE") or shutil.which("genisoimage")
 UDF_HEADER = os.environ.get("UDFREAD_HEADER")
 UDF_LIBRARY = os.environ.get("UDFREAD_LIBRARY")
 GENUINE_ISO = os.environ.get("WINDOWS_24H2_ARM64_ISO")
-GENUINE_SHA256 = os.environ.get("WINDOWS_24H2_ARM64_SHA256")
 
 
 @unittest.skipUnless(SWIFTC, "Swift compiler is unavailable")
@@ -48,14 +47,14 @@ class SwiftFoundationTests(unittest.TestCase):
             "    let source = URL(fileURLWithPath: args[1])\n"
             "    if args.count == 5, args[3] == \"--import\" {\n"
             "        let shelf = WindowsMediaRepository(root: URL(fileURLWithPath: args[4]))\n"
-            "        _ = try shelf.store(source: source, name: \"Large ISO\", linking: false, checksum: args[2],\n"
+            "        _ = try shelf.store(source: source, name: \"Large ISO\", linking: false,\n"
             "                          copyProgress: { copied, total in print(\"copy \\(copied)/\\(total)\") }) { url in\n"
-            "            try WindowsISO.inspect(url, expectedSHA256: args[2])\n"
+            "            try WindowsISO.inspect(url)\n"
             "        }\n"
             "        print(try shelf.list()[0].bytes)\n"
             "        exit(0)\n"
             "    }\n"
-            "    let media = try WindowsISO.inspect(source, expectedSHA256: args.count == 3 ? args[2] : nil)\n"
+            "    let media = try WindowsISO.inspect(source)\n"
             "    print(media.diagnostics)\n"
             "    print(media.computedSHA256)\n"
             "    print(media.images.map { \"\\($0.name):\\($0.architecture):\\($0.build)\" })\n"
@@ -87,20 +86,20 @@ class SwiftFoundationTests(unittest.TestCase):
         return binary
 
     @unittest.skipUnless(GENISOIMAGE and UDF_HEADER and UDF_LIBRARY, "ISO fixture tools are unavailable")
-    def test_iso_media_validation_and_hash_order(self):
+    def test_iso_media_validation_without_checksum_gate(self):
         with tempfile.TemporaryDirectory() as workspace:
             work = Path(workspace)
             binary = self.compile_iso_inspector(work)
             for format, options in [("UDF", ["-udf"]), ("Joliet", ["-J"]), ("ISO9660", [])]:
-                for machine, build, valid in [(0xAA64, 26100, True), (0x8664, 26100, False), (0xAA64, 28000, False)]:
+                for machine, build, valid in [(0xAA64, 26100, True), (0x8664, 26100, False),
+                                              (0xAA64, 28000, True), (0x8664, 28000, False)]:
                     with self.subTest(format=format, machine=machine, build=build):
                         iso = self.make_iso_fixture(work, machine, build, options)
-                        checksum = hashlib.sha256(iso.read_bytes()).hexdigest()
-                        result = subprocess.run([binary, iso, checksum], capture_output=True)
+                        result = subprocess.run([binary, iso, "0" * 64], capture_output=True)
                         self.assertIn(f"Selected {format}".encode(), result.stdout)
                         if valid:
                             self.assertEqual(result.returncode, 0, result.stdout.decode())
-                            self.assertIn(b"Pro:12:26100", result.stdout)
+                            self.assertIn(f"Pro:12:{build}".encode(), result.stdout)
                         else:
                             self.assertEqual(result.returncode, 2)
             hybrid = self.make_iso_fixture(work, 0xAA64, 26100, ["-udf", "-J"])
@@ -125,27 +124,21 @@ class SwiftFoundationTests(unittest.TestCase):
             invalid.write_bytes(b"not an ISO")
             result = subprocess.run([binary, invalid, "0" * 64], capture_output=True)
             self.assertEqual(result.returncode, 2)
-            self.assertIn(b"SHA-256 mismatch", result.stdout)
-            self.assertNotIn(b"Invalid disc image length", result.stdout)
+            self.assertNotIn(b"SHA-256 mismatch", result.stdout)
+            self.assertIn(b"Invalid disc image length", result.stdout)
             result = subprocess.run([binary, invalid], capture_output=True)
             self.assertEqual(result.returncode, 2)
             self.assertIn(b"Invalid disc image length", result.stdout)
             self.assertIn(hashlib.sha256(b"not an ISO").hexdigest().encode(), result.stdout)
 
-    @unittest.skipUnless(GENUINE_ISO and GENUINE_SHA256 and UDF_HEADER and UDF_LIBRARY,
-                         "provide a genuine Windows 24H2 ARM64 ISO and its known digest")
+    @unittest.skipUnless(GENUINE_ISO and UDF_HEADER and UDF_LIBRARY,
+                         "provide a genuine Windows ARM64 ISO")
     def test_genuine_microsoft_windows_iso(self):
         with tempfile.TemporaryDirectory() as workspace:
             binary = self.compile_iso_inspector(Path(workspace))
-            published = os.environ.get("WINDOWS_24H2_MISMATCHED_PUBLISHED_SHA256")
-            if published:
-                mismatch = subprocess.run([binary, GENUINE_ISO, published], capture_output=True)
-                self.assertEqual(mismatch.returncode, 2)
-                self.assertIn(b"SHA-256 mismatch", mismatch.stdout)
-                self.assertNotIn(b"Selected UDF", mismatch.stdout)
-            result = subprocess.run([binary, GENUINE_ISO, GENUINE_SHA256], capture_output=True)
+            result = subprocess.run([binary, GENUINE_ISO], capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout.decode())
-            self.assertIn(b":12:26100", result.stdout)
+            self.assertIn(b":12:", result.stdout)
             self.assertRegex(result.stdout, rb"Default DISM index [1-9][0-9]*")
 
     @unittest.skipUnless(os.environ.get("WINDOWSIOS_TEST_LARGE_ISO") and GENISOIMAGE and UDF_HEADER and UDF_LIBRARY,

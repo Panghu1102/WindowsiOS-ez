@@ -60,7 +60,7 @@ final class MediaShelf {
         }
     }
 
-    func importISO(_ selection: ImportSelection, checksum: String?) {
+    func importISO(_ selection: ImportSelection) {
         guard !busy else { return }
         busy = true
         error = nil
@@ -72,14 +72,13 @@ final class MediaShelf {
                 importProgress = nil
             }
             do {
-                let checksum = try WindowsDownload.normalizedChecksum(checksum)
                 let copyProgress = progressReporter("Copying ISO")
-                let hashProgress = progressReporter("Checking ISO SHA-256")
+                let hashProgress = progressReporter("Reading ISO")
                 _ = try await Task.detached(priority: .userInitiated) {
                     try VMFiles.withFileAccess(selection, kind: .iso) { source in
                         try repository.store(source: source, name: name, linking: false,
-                                             checksum: checksum, copyProgress: copyProgress) { file in
-                            try WindowsISO.inspect(file, expectedSHA256: checksum, progress: hashProgress)
+                                             copyProgress: copyProgress) { file in
+                            try WindowsISO.inspect(file, progress: hashProgress)
                         }
                     }
                 }.value
@@ -121,12 +120,12 @@ final class MediaShelf {
         }
     }
 
-    func start(address: String, checksum: String?) throws {
+    func start(address: String) throws {
         guard !restoring, job == nil else { throw VMError.message("Wait for recovery or cancel the current download first.") }
         guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             throw VMError.message("Enter a valid download link.")
         }
-        let model = try WindowsDownload(url: url, checksum: checksum)
+        let model = try WindowsDownload(url: url)
         let task = session.downloadTask(with: model.source)
         do {
             try begin(task, model: model)
@@ -151,27 +150,22 @@ final class MediaShelf {
         })
     }
 
-    func revalidate(checksum: String) throws {
+    func revalidate() throws {
         guard !restoring, var job, let completedISO else { return }
-        if let updated = try WindowsDownload.normalizedChecksum(checksum) {
-            job.checksum = updated
-        }
         save(job)
         acceptDownload(token: job.token, at: completedISO)
     }
 
-    func validateRecovered(_ file: URL, checksum: String?) {
+    func validateRecovered(_ file: URL) {
         guard !busy, recoveredISOs.contains(file) else { return }
         busy = true
         let store = repository
         Task {
             defer { busy = false }
             do {
-                let checksum = try WindowsDownload.normalizedChecksum(checksum)
                 _ = try await Task.detached(priority: .userInitiated) {
-                    try store.store(source: file, name: "Windows 11 24H2 ARM64", linking: true,
-                                    checksum: checksum) { file in
-                        try WindowsISO.inspect(file, expectedSHA256: checksum)
+                    try store.store(source: file, name: "Windows ARM64", linking: true) { file in
+                        try WindowsISO.inspect(file)
                     }
                 }.value
                 try FileManager.default.removeItem(at: file)
@@ -323,9 +317,9 @@ final class MediaShelf {
             }
             do {
                 _ = try await Task.detached(priority: .userInitiated) {
-                    try store.store(source: file, name: "Windows 11 24H2 ARM64", linking: true,
-                                    id: download.id, checksum: download.checksum) { file in
-                        try WindowsISO.inspect(file, expectedSHA256: download.checksum) { bytes, total in
+                    try store.store(source: file, name: "Windows ARM64", linking: true,
+                                    id: download.id) { file in
+                        try WindowsISO.inspect(file) { bytes, total in
                             Task { @MainActor in
                                 guard self.validatingToken == token, total > 0 else { return }
                                 self.verificationFraction = Double(bytes) / Double(total)

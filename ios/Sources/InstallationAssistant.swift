@@ -397,7 +397,7 @@ struct InstallationAssistant: View {
             return
         }
         guard let media = draft.mediaID, let source = selectedMedia else {
-            error = "Select a verified Windows 11 24H2 ARM64 ISO."
+            error = "Select valid Windows ARM64 installation media."
             if draft.stage == .preparing { draft.stage = .media }
             return
         }
@@ -427,7 +427,7 @@ struct InstallationAssistant: View {
                         let firmware = try store.firmware(for: input, assets: assets)
                         let drivers = try store.driverDirectory(for: input, assets: assets)
                         let directTarget = input.method == .direct ? input.machineID : nil
-                        try InstallerPreparation.build(iso: iso, output: stageDisk, expectedSHA256: source.savedChecksum,
+                        try InstallerPreparation.build(iso: iso, output: stageDisk,
                                                        drivers: drivers, edition: input.editionIndex, directTarget: directTarget) { status in
                             Task { @MainActor in progress.wrappedValue = status }
                         }

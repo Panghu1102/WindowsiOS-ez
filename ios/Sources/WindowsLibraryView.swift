@@ -292,7 +292,6 @@ private struct MachineLibraryView: View {
     private func buildInstaller(for mediaID: UUID, output: URL) {
         let shelf = MediaShelf.shared
         let iso = shelf.repository.isoURL(for: mediaID)
-        let checksum = shelf.items.first { $0.id == mediaID }?.savedChecksum
         doFileWork {
             let drivers = InstallerAssets.bundled.drivers
             try NetKVMDrivers.validate(from: drivers)
@@ -302,7 +301,7 @@ private struct MachineLibraryView: View {
             try manager.createDirectory(at: workspace, withIntermediateDirectories: false)
             defer { try? manager.removeItem(at: workspace) }
             let updated = workspace.appendingPathComponent(output.lastPathComponent)
-            try InstallerPreparation.build(iso: iso, output: updated, expectedSHA256: checksum, drivers: drivers) { _ in }
+            try InstallerPreparation.build(iso: iso, output: updated, drivers: drivers) { _ in }
             if manager.fileExists(atPath: output.path) {
                 let backup = output.deletingLastPathComponent()
                     .appendingPathComponent("Setup Backup-\(UUID().uuidString).img")
