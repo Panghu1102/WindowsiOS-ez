@@ -151,7 +151,7 @@ final class MediaShelf {
     }
 
     func revalidate() throws {
-        guard !restoring, var job, let completedISO else { return }
+        guard !restoring, let job, let completedISO else { return }
         save(job)
         acceptDownload(token: job.token, at: completedISO)
     }
