@@ -2,22 +2,16 @@
 import Foundation
 
 enum WindowsISO {
-    static func inspect(_ url: URL, expectedSHA256: String? = nil,
-                        progress: (@Sendable (UInt64, UInt64) -> Void)? = nil) throws -> WindowsISOInspection {
-        let checksum = try WindowsDownload.normalizedChecksum(expectedSHA256)
+    static func inspect(_ url: URL, progress: (@Sendable (UInt64, UInt64) -> Void)? = nil) throws -> WindowsISOInspection {
         let hex = try hash(url, progress: progress)
-        if let checksum, checksum != hex {
-            throw VMError.message("SHA-256 mismatch. Expected \(checksum). Read \(hex). Filesystem inspection was skipped.")
-        }
 
         var diagnostic = [CChar](repeating: 0, count: 512)
         let image = url.withUnsafeFileSystemRepresentation { path in
             disc_open_windows(path, &diagnostic, diagnostic.count)
         }
         let detection = decodeCString(diagnostic)
-        let integrity = checksum == nil ? "Computed SHA-256" : "Verified SHA-256"
         guard let image else {
-            throw VMError.message("Could not read Windows setup media. \(detection) \(integrity): \(hex).")
+            throw VMError.message("Could not read Windows setup media. \(detection) Computed SHA-256: \(hex).")
         }
         defer { disc_close(image) }
 
@@ -28,13 +22,13 @@ enum WindowsISO {
             defer { disc_file_close(loader) }
             try requireARM64Loader(loader)
             let bootImages = try readImages(image, paths: ["sources/boot.wim"])
-            try WindowsImageMetadata.requireBaseline(bootImages, media: "Windows PE")
+            try WindowsImageMetadata.requireARM64(bootImages, media: "Windows PE")
             let installImages = try readImages(image, paths: ["sources/install.wim", "sources/install.esd"])
-            try WindowsImageMetadata.requireBaseline(installImages, media: "Windows installation image")
+            try WindowsImageMetadata.requireARM64(installImages, media: "Windows installation image")
             return WindowsISOInspection(images: installImages, computedSHA256: hex,
                                         filesystem: String(cString: disc_filesystem(image)), diagnostics: detection)
         } catch {
-            throw VMError.message("\(error.localizedDescription) \(detection) \(integrity): \(hex).")
+            throw VMError.message("\(error.localizedDescription) \(detection) Computed SHA-256: \(hex).")
         }
     }
 

@@ -3,7 +3,7 @@ import Foundation
 
 struct InstallerProgress: Sendable {
     enum Stage: String, Sendable {
-        case checking = "Checking installation media SHA-256"
+        case checking = "Inspecting installation media"
         case winPE = "Preparing Windows PE"
         case installer = "Writing the installer disk"
     }
@@ -31,7 +31,7 @@ enum InstallerPreparation {
         guard result == 0 else { throw VMError.message("Could not create the new sparse GPT target for DISM.") }
     }
 
-    static func build(iso: URL, output: URL, expectedSHA256: String?, drivers: URL? = nil,
+    static func build(iso: URL, output: URL, drivers: URL? = nil,
                       edition: Int? = nil, directTarget: UUID? = nil,
                       progress: @escaping @Sendable (InstallerProgress) -> Void) throws {
         try Task.checkCancellation()
@@ -44,7 +44,7 @@ enum InstallerPreparation {
         }
 
         progress(InstallerProgress(stage: .checking, copied: 0, total: 0))
-        let inspection = try WindowsISO.inspect(iso, expectedSHA256: expectedSHA256) { bytes, total in
+        let inspection = try WindowsISO.inspect(iso) { bytes, total in
             progress(InstallerProgress(stage: .checking, copied: bytes, total: total))
         }
         if let edition, !inspection.images.contains(where: { $0.index == edition }) {

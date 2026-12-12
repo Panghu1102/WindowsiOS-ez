@@ -5,7 +5,6 @@ struct MediaLibraryView: View {
     @State private var shelf = MediaShelf.shared
     @State private var pickerRequest: DocumentPickerRequest?
     @State private var showDownloadForm = false
-    @State private var checksum = ""
     @State private var removeCandidate: WindowsMedia?
     @State private var discard: ISOExport?
 
@@ -19,19 +18,17 @@ struct MediaLibraryView: View {
                 Link(destination: URL(string: "https://www.microsoft.com/software-download/windows11arm64")!) {
                     Label("Microsoft ARM64 download page", systemImage: "arrow.up.right.square")
                 }
-                TextField("Optional SHA-256 checksum", text: $checksum)
-                    .autocorrectionDisabled().textInputAutocapitalization(.never)
             } header: {
-                Text("Windows 11 24H2 ARM64")
+                Text("Windows ARM64 installation media")
             } footer: {
-                Text("Choose build 26100. Microsoft’s current public download may be a newer version. If so, use a 24H2 ISO you already obtained.")
+                Text("Import a Windows ARM64 ISO with EFI boot files, Windows PE and an ARM64 install image. Other operating systems and x64 media are not supported.")
             }
             ImportInboxSection(kinds: [.iso], disabled: shelf.busy) {
-                shelf.importISO(ImportSelection($0.url), checksum: checksum)
+                shelf.importISO(ImportSelection($0.url))
             }
             if let job = shelf.job {
                 Section("Download") {
-                    DownloadStatusView(shelf: shelf, job: job, checksum: checksum,
+                    DownloadStatusView(shelf: shelf, job: job,
                                        export: { pickerRequest = DocumentPickerRequest(exporting: $0) },
                                        discard: { discard = ISOExport(url: $0) })
                 }
@@ -41,7 +38,7 @@ struct MediaLibraryView: View {
                     ForEach(shelf.recoveredISOs, id: \.self) { file in
                         Menu {
                             Button("Revalidate ISO", systemImage: "checkmark.shield") {
-                                shelf.validateRecovered(file, checksum: checksum)
+                                shelf.validateRecovered(file)
                             }
                             Button("Export ISO", systemImage: "square.and.arrow.up") { pickerRequest = DocumentPickerRequest(exporting: file) }
                             Button(role: .destructive) {
@@ -60,21 +57,17 @@ struct MediaLibraryView: View {
             if shelf.busy {
                 ImportProgressView(progress: shelf.importProgress)
             }
-            Section("Verified media") {
+            Section("Installation media") {
                 if shelf.items.isEmpty {
                     Text("No installation media").foregroundStyle(.secondary)
                 }
                 ForEach(shelf.items) { item in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.name).font(.headline)
-                        Text("ARM64 · Build 26100 · \(formattedBytes(Int64(item.bytes)))")
+                        Text("ARM64 · \(formattedBytes(Int64(item.bytes)))")
                             .foregroundStyle(.secondary).font(.subheadline)
                         if let filesystem = item.filesystem {
                             Text(filesystem).font(.caption).foregroundStyle(.secondary)
-                        }
-                        if item.sha256 != nil {
-                            Label("SHA-256 matched", systemImage: "checkmark.shield")
-                                .font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     .swipeActions(allowsFullSwipe: false) {
@@ -117,11 +110,11 @@ struct MediaLibraryView: View {
         }
         .task { shelf.open() }
         .documentPicker($pickerRequest) { _, selection in
-            shelf.importISO(selection, checksum: checksum)
+            shelf.importISO(selection)
         }
         .sheet(isPresented: $showDownloadForm) {
-            DownloadForm(initialChecksum: checksum) { address, checksum in
-                try shelf.start(address: address, checksum: checksum)
+            DownloadForm { address in
+                try shelf.start(address: address)
             }
         }
         .alert("Windows Installation Media", isPresented: Binding(
@@ -142,7 +135,6 @@ private struct ISOExport: Identifiable {
 private struct DownloadStatusView: View {
     let shelf: MediaShelf
     let job: WindowsDownload
-    let checksum: String
     let export: (URL) -> Void
     let discard: (URL) -> Void
 
@@ -153,7 +145,7 @@ private struct DownloadStatusView: View {
                 ProgressView(value: min(1, Double(shelf.writtenBytes) / Double(shelf.expectedBytes)))
                 LabeledContent("Remaining", value: formattedBytes(max(0, shelf.expectedBytes - shelf.writtenBytes)))
             } else {
-                ProgressView("Downloading Windows ISO…")
+                ProgressView("Downloading ISO…")
                 LabeledContent("Downloaded", value: formattedBytes(shelf.writtenBytes))
             }
             if shelf.speed > 0 { LabeledContent("Speed", value: "\(formattedBytes(Int64(shelf.speed)))/s") }
@@ -169,7 +161,7 @@ private struct DownloadStatusView: View {
             }
             if let file = shelf.completedISO {
                 Button("Revalidate ISO", systemImage: "checkmark.shield") {
-                    do { try shelf.revalidate(checksum: checksum) }
+                    do { try shelf.revalidate() }
                     catch { shelf.error = error.localizedDescription }
                 }
                 .disabled(shelf.restoring)
@@ -185,9 +177,9 @@ private struct DownloadStatusView: View {
             }
         case .verifying:
             if let fraction = shelf.verificationFraction, fraction < 1 {
-                ProgressView("Checking ISO SHA-256…", value: fraction)
+                ProgressView("Reading ISO…", value: fraction)
             } else {
-                ProgressView("Validating ISO and Windows 24H2 ARM64…")
+                ProgressView("Validating Windows ARM64 installation media…")
             }
         }
         if job.phase != .verifying && shelf.completedISO == nil {
@@ -200,12 +192,10 @@ private struct DownloadStatusView: View {
 private struct DownloadForm: View {
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
-    @State private var checksum: String
     @State private var error: String?
-    let onStart: (String, String?) throws -> Void
+    let onStart: (String) throws -> Void
 
-    init(initialChecksum: String, onStart: @escaping (String, String?) throws -> Void) {
-        _checksum = State(initialValue: initialChecksum)
+    init(onStart: @escaping (String) throws -> Void) {
         self.onStart = onStart
     }
 
@@ -216,9 +206,6 @@ private struct DownloadForm: View {
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                TextField("Optional SHA-256 checksum", text: $checksum)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
                 if let error { Text(error).foregroundStyle(.red) }
             }
             .navigationTitle("Download Windows ISO")
@@ -227,7 +214,7 @@ private struct DownloadForm: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Download") {
                         do {
-                            try onStart(address, checksum)
+                            try onStart(address)
                             dismiss()
                         } catch {
                             self.error = error.localizedDescription

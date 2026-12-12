@@ -46,10 +46,8 @@ enum VMFoundationTests {
 
     static func downloadRecovery() throws {
         let source = URL(string: "https://example.test/sample.iso")!
-        var job = try WindowsDownload(url: source, checksum: String(repeating: "AB", count: 32))
-        precondition(job.checksum == String(repeating: "ab", count: 32))
-        try rejects { _ = try WindowsDownload(url: URL(string: "http://example.test/sample.iso")!, checksum: nil) }
-        try rejects { _ = try WindowsDownload(url: source, checksum: "invalid") }
+        var job = try WindowsDownload(url: source)
+        try rejects { _ = try WindowsDownload(url: URL(string: "http://example.test/sample.iso")!) }
         let original = job.token
         job.pauseRequested()
         job.didPause(token: original, resumeData: Data([1, 2, 3]))
@@ -72,7 +70,7 @@ enum VMFoundationTests {
     static func imageMetadata() throws {
         let good = syntheticWIM(architecture: 12, build: 26100)
         let images = try parse(good)
-        try WindowsImageMetadata.requireBaseline(images, media: "Fixture")
+        try WindowsImageMetadata.requireARM64(images, media: "Fixture")
         precondition(images == [WindowsImage(name: "Windows 11 Pro", index: 1, architecture: 12, build: 26100)])
         let localized = [WindowsImage(name: "Édition familiale", index: 1, architecture: 12, build: 26100, editionID: "Core"),
                          WindowsImage(name: "Professionnel", index: 6, architecture: 12, build: 26100, editionID: "Professional")]
@@ -81,9 +79,13 @@ enum VMFoundationTests {
         let ltscOnly = try WindowsImageMetadata.directImage(in: [localized[0]], requested: nil)
         precondition(automatic.index == 6 && override.index == 1 && ltscOnly.index == 1)
         try rejects { _ = try WindowsImageMetadata.directImage(in: localized, requested: 2) }
-        for (arch, build) in [(9, 26100), (12, 28000)] {
+        let newerBuild = try parse(syntheticWIM(architecture: 12, build: 28000))
+        try WindowsImageMetadata.requireARM64(newerBuild, media: "Fixture")
+        let newerImage = try WindowsImageMetadata.directImage(in: newerBuild, requested: nil)
+        precondition(newerImage.build == 28000)
+        for (arch, build) in [(9, 26100)] {
             let other = try parse(syntheticWIM(architecture: arch, build: build))
-            try rejects { try WindowsImageMetadata.requireBaseline(other, media: "Fixture") }
+            try rejects { try WindowsImageMetadata.requireARM64(other, media: "Fixture") }
             try rejects { _ = try WindowsImageMetadata.directImage(in: other, requested: nil) }
         }
         try rejects { _ = try parse(good.dropLast()) }
@@ -194,22 +196,22 @@ enum VMFoundationTests {
             try Data([1, 2, 3]).write(to: source)
             let id = UUID()
             try rejects {
-                _ = try media.store(source: source, name: "Invalid", linking: true, id: id, checksum: nil) { _ in
+                _ = try media.store(source: source, name: "Invalid", linking: true, id: id) { _ in
                     throw VMError.message("not an ISO")
                 }
             }
             let invalid = try media.list()
             precondition(invalid.isEmpty && FileManager.default.fileExists(atPath: source.path))
-            let first = try media.store(source: source, name: "24H2", linking: true, id: id, checksum: nil) { _ in
+            let first = try media.store(source: source, name: "ARM64", linking: true, id: id) { _ in
                 WindowsISOInspection(images: [WindowsImage(name: "Pro", index: 1, architecture: 12, build: 26100)],
                                      computedSHA256: String(repeating: "a", count: 64),
                                      filesystem: "UDF", diagnostics: "Selected UDF.")
             }
-            let retry = try media.store(source: source, name: "24H2", linking: true, id: id, checksum: nil) { _ in
+            let retry = try media.store(source: source, name: "ARM64", linking: true, id: id) { _ in
                 preconditionFailure("recovering an already published image should reuse it")
             }
             precondition(first == retry)
-            precondition(first.sha256 == nil && first.savedChecksum == String(repeating: "a", count: 64))
+            precondition(first.computedSHA256 == String(repeating: "a", count: 64))
             precondition(first.filesystem == "UDF")
             try media.remove(first)
             let removed = try media.list()
