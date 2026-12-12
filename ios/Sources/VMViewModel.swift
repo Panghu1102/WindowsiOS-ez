@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import Combine
 import Foundation
+import OSLog
 import SafariServices
 import SwiftUI
 import UIKit
@@ -60,6 +61,8 @@ enum DeckLayout: String, CaseIterable {
 
 @MainActor
 final class VMViewModel: ObservableObject {
+    private let jitLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "io.github.hazerbvisor.windowsios-ez",
+                                   category: "JIT")
     @Published var isJITLive: Bool = false
     @Published var isDebuggerAttached: Bool = false
     @Published private(set) var jitReadiness: JITReadiness = .unableToDetermine
@@ -273,10 +276,12 @@ final class VMViewModel: ObservableObject {
         let debuggerStatus = b.jitDebuggerStatus
         if let bootHardware, !b.isJITLive, debuggerStatus == 1 {
             jitActivationAttempted = true
+            jitLogger.info("Foreground JIT check found debugger attached; requesting executable self-test at selected VM capacity.")
             let acquired = b.tryAcquireJIT(detachAfter: true, jitMiB: UInt64(bootHardware.jitMiB),
                                            ramMiB: UInt64(bootHardware.ramMiB))
             if !acquired {
                 jitStatusText = b.jitStatusText
+                jitLogger.error("Foreground JIT acquisition failed: \(b.jitStatusText, privacy: .public)")
             }
         }
         syncFromBridge()
@@ -337,6 +342,10 @@ final class VMViewModel: ObservableObject {
 
     func requestStikDebugJIT() {
         jitActivationAttempted = true
+        let bridge = WinIOSBridge.shared
+        jitReadiness = JITReadiness.classify(live: bridge.isJITLive,
+                                             debuggerStatus: bridge.jitDebuggerStatus,
+                                             activationAttempted: true)
         let scriptData: Data?
         if #available(iOS 26.0, *) {
             guard let scriptURL = Bundle.main.url(forResource: "henge-jit", withExtension: "js") else {
@@ -355,22 +364,21 @@ final class VMViewModel: ObservableObject {
         guard let url = StikDebugRequest.url(bundleIdentifier: Bundle.main.bundleIdentifier,
                                              processIdentifier: getpid(), script: scriptData) else {
             jitStatusText = "Could not identify this app's bundle ID or process ID for StikDebug."
+            jitLogger.error("StikDebug request not created: bundle identifier or process identifier is invalid.")
             return
         }
+        jitLogger.info("Opening StikDebug for current process \(getpid(), privacy: .public); TXM script included: \(scriptData != nil, privacy: .public); LiveContainer: \(StikDebugRequest.isRunningInLiveContainer(), privacy: .public).")
         jitStatusText = liveContainerHint(
             "StikDebug request sent. Returning here does not confirm JIT; waiting for the executable self-test."
         )
         UIApplication.shared.open(url, options: [:]) { [weak self] opened in
             Task { @MainActor [weak self] in
                 guard let self, !self.isJITLive else { return }
-                if !opened {
-                    self.jitStatusText = self.liveContainerHint(
-                        "Could not open StikDebug. Install and pair the authorized debugger, then retry."
-                    )
+                self.jitStatusText = self.liveContainerHint(StikDebugRequest.launchStatus(opened: opened))
+                if opened {
+                    self.jitLogger.info("StikDebug accepted the URL handoff; JIT remains unverified until the executable self-test passes.")
                 } else {
-                    self.jitStatusText = self.liveContainerHint(
-                        "StikDebug opened. Return here and wait for the executable self-test; launch success alone does not enable JIT."
-                    )
+                    self.jitLogger.error("StikDebug URL handoff failed.")
                 }
             }
         }

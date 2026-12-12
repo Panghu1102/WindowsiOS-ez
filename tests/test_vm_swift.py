@@ -52,7 +52,9 @@ class SwiftFoundationTests(unittest.TestCase):
             "                          copyProgress: { copied, total in print(\"copy \\(copied)/\\(total)\") }) { url in\n"
             "            try WindowsISO.inspect(url)\n"
             "        }\n"
-            "        print(try shelf.list()[0].bytes)\n"
+            "        let stored = try shelf.list()[0]\n"
+            "        print(stored.computedSHA256 ?? \"\")\n"
+            "        print(stored.bytes)\n"
             "        exit(0)\n"
             "    }\n"
             "    let media = try WindowsISO.inspect(source)\n"
@@ -151,7 +153,7 @@ class SwiftFoundationTests(unittest.TestCase):
             self.make_iso_fixture(work, 0xAA64, 26100, ["-udf"])
             source = work / "files"
             with (source / "large.bin").open("wb") as data:
-                data.truncate(2304 << 20)
+                data.truncate(4608 << 20)
             iso = work / "multi-gigabyte.iso"
             with subprocess.Popen([GENISOIMAGE, "-quiet", "-udf", "-allow-limited-size", "-iso-level", "3", source],
                                   stdout=subprocess.PIPE) as generator:
@@ -165,6 +167,7 @@ class SwiftFoundationTests(unittest.TestCase):
             result = subprocess.run([binary, iso, expected, "--import", store], capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout.decode() + result.stderr.decode())
             size = iso.stat().st_size
+            self.assertIn(expected.encode(), result.stdout)
             self.assertIn(f"copy 0/{size}".encode(), result.stdout)
             self.assertIn(f"copy {size}/{size}".encode(), result.stdout)
             with iso.open("rb") as file:

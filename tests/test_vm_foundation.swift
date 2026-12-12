@@ -3,7 +3,7 @@ import Foundation
 
 @main
 enum VMFoundationTests {
-    static func main() throws {
+    static func main() async throws {
         try presetsAndInvalidInputs()
         try downloadRecovery()
         try imageMetadata()
@@ -14,6 +14,7 @@ enum VMFoundationTests {
         try setupAnswer()
         try importsInboxAndPairing()
         try stikDebugRequestAndReadiness()
+        try await copyCancellation()
         try largeImportCopy()
         print("10 VM foundation test groups passed")
     }
@@ -268,6 +269,7 @@ enum VMFoundationTests {
             let copy = root.appendingPathComponent("Managed.iso")
             try ImportCopy.file(iso, to: copy)
             try rejects { try ImportCopy.file(iso, to: copy) }
+            try rejects { try ImportCopy.file(imports, to: root.appendingPathComponent("directory-copy")) }
             try Data([1, 2]).write(to: copy)
             let original = try Data(contentsOf: iso)
             precondition(original == Data([7]))
@@ -277,6 +279,31 @@ enum VMFoundationTests {
             try assets.firmware.validate()
             try NetKVMDrivers.validate(from: assets.drivers)
         }
+    }
+
+    static func copyCancellation() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("cancel-source.iso")
+        let destination = root.appendingPathComponent("cancel-destination.iso")
+        guard FileManager.default.createFile(atPath: source.path, contents: nil) else {
+            throw VMError.message("Could not create the cancellation fixture.")
+        }
+        let file = try FileHandle(forUpdating: source)
+        try file.truncate(atOffset: 8 << 30)
+        try file.close()
+        let copy = Task.detached {
+            try ImportCopy.file(source, to: destination)
+        }
+        copy.cancel()
+        do {
+            try await copy.value
+            preconditionFailure("cancelled import unexpectedly completed")
+        } catch is CancellationError {
+        }
+        precondition(!FileManager.default.fileExists(atPath: destination.path),
+                     "cancelled import left an incomplete destination")
     }
 
     static func largeImportCopy() throws {
@@ -369,11 +396,17 @@ enum VMFoundationTests {
         precondition(StikDebugRequest.url(bundleIdentifier: "io.example.windows", processIdentifier: 0) == nil)
         precondition(StikDebugRequest.isRunningInLiveContainer(environment: ["LC_HOME_PATH": "/tmp/container"]))
         precondition(!StikDebugRequest.isRunningInLiveContainer(environment: [:]))
+        precondition(StikDebugRequest.launchStatus(opened: false).contains("Could not open StikDebug"))
+        precondition(StikDebugRequest.launchStatus(opened: true).contains("does not enable JIT"))
 
         precondition(JITReadiness.classify(live: true, debuggerStatus: 0, activationAttempted: true) == .usable)
         precondition(JITReadiness.classify(live: false, debuggerStatus: 0, activationAttempted: false) == .unavailable)
         precondition(JITReadiness.classify(live: false, debuggerStatus: 1, activationAttempted: true) == .activationUnsuccessful)
         precondition(JITReadiness.classify(live: false, debuggerStatus: -1, activationAttempted: false) == .unableToDetermine)
+        let beforeReturn = JITReadiness.classify(live: false, debuggerStatus: 0, activationAttempted: false)
+        let afterReturn = JITReadiness.classify(live: false, debuggerStatus: 1, activationAttempted: true)
+        let verified = JITReadiness.classify(live: true, debuggerStatus: 0, activationAttempted: true)
+        precondition(beforeReturn == .unavailable && afterReturn == .activationUnsuccessful && verified == .usable)
     }
 
     static func setupAnswer() throws {

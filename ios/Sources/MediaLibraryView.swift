@@ -55,7 +55,14 @@ struct MediaLibraryView: View {
                 }
             }
             if shelf.busy {
-                ImportProgressView(progress: shelf.importProgress)
+                HStack {
+                    ImportProgressView(progress: shelf.importProgress)
+                    if shelf.importing {
+                        Button("Cancel", systemImage: "xmark.circle", role: .cancel) {
+                            shelf.cancelISOImport()
+                        }
+                    }
+                }
             }
             Section("Installation media") {
                 if shelf.items.isEmpty {

@@ -44,4 +44,10 @@ enum StikDebugRequest {
     static func isRunningInLiveContainer(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
         environment["LC_HOME_PATH"] != nil
     }
+
+    static func launchStatus(opened: Bool) -> String {
+        opened
+            ? "StikDebug opened. Return here and wait for the executable self-test; launch success alone does not enable JIT."
+            : "Could not open StikDebug. Install and pair the authorized debugger, then retry."
+    }
 }
