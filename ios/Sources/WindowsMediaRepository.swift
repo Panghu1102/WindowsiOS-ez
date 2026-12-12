@@ -13,12 +13,9 @@ struct WindowsMedia: Codable, Equatable, Identifiable {
     let name: String
     let bytes: UInt64
     let images: [WindowsImage]
-    let sha256: String?
     let computedSHA256: String?
     let filesystem: String?
     let diagnostics: String?
-
-    var savedChecksum: String? { sha256 ?? computedSHA256 }
 }
 
 struct WindowsMediaRepository: Sendable {
@@ -54,7 +51,7 @@ struct WindowsMediaRepository: Sendable {
     }
 
     func store(source: URL, name: String, linking: Bool, id: UUID = UUID(),
-               checksum: String?, copyProgress: (@Sendable (UInt64, UInt64) -> Void)? = nil,
+               copyProgress: (@Sendable (UInt64, UInt64) -> Void)? = nil,
                inspect: (URL) throws -> WindowsISOInspection) throws -> WindowsMedia {
         let fm = FileManager.default
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
@@ -86,7 +83,7 @@ struct WindowsMediaRepository: Sendable {
         }
         let inspection = try inspect(iso)
         let item = WindowsMedia(id: id, name: name, bytes: bytes, images: inspection.images,
-                                sha256: checksum, computedSHA256: inspection.computedSHA256,
+                                computedSHA256: inspection.computedSHA256,
                                 filesystem: inspection.filesystem, diagnostics: inspection.diagnostics)
         try PropertyListEncoder().encode(item).write(to: stage.appendingPathComponent("Media.plist"), options: .atomic)
         try fm.moveItem(at: stage, to: target)

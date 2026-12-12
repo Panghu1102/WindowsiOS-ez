@@ -8,32 +8,20 @@ struct WindowsDownload: Codable, Equatable {
 
     let id: UUID
     let source: URL
-    var checksum: String?
     var token: UUID
     var phase: Phase
     var resumeData: Data?
     var failure: String?
 
-    init(url: URL, checksum: String?) throws {
+    init(url: URL) throws {
         guard url.scheme?.lowercased() == "https", url.host?.isEmpty == false,
               url.user == nil, url.password == nil else {
-            throw VMError.message("Enter a direct HTTPS link to Windows 11 24H2 ARM64 media.")
+            throw VMError.message("Enter a direct HTTPS link to Windows ARM64 installation media.")
         }
         id = UUID()
         source = url
-        self.checksum = try Self.normalizedChecksum(checksum)
         token = UUID()
         phase = .transferring
-    }
-
-    static func normalizedChecksum(_ checksum: String?) throws -> String? {
-        guard let checksum = checksum?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-              !checksum.isEmpty else { return nil }
-        guard checksum.utf8.count == 64,
-              checksum.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
-            throw VMError.message("Enter a SHA-256 checksum as 64 hexadecimal characters.")
-        }
-        return checksum
     }
 
     mutating func pauseRequested() {

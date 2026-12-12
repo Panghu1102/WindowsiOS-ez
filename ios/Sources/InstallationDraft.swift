@@ -35,7 +35,7 @@ struct InstallationDraft: Codable, Equatable {
     var method: WindowsInstallationMethod { installationMethod ?? .direct }
 
     func validateForPreparation() throws {
-        guard mediaID != nil else { throw VMError.message("Select verified Windows 11 24H2 ARM64 installation media.") }
+        guard mediaID != nil else { throw VMError.message("Select valid Windows ARM64 installation media.") }
         try VirtualMachine(id: machineID, name: name, hardware: hardware, installation: .blankDisk,
                            capacityGiB: capacityGiB, mediaID: mediaID).validate()
     }

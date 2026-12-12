@@ -12,12 +12,11 @@ struct WindowsImage: Codable, Equatable {
     var editionID: String? = nil
 
     static let arm64 = 12
-    static let baselineBuild = 26100
 }
 
 enum WindowsImageMetadata {
     static func directImage(in images: [WindowsImage], requested: Int?) throws -> WindowsImage {
-        try requireBaseline(images, media: "Windows installation image")
+        try requireARM64(images, media: "Windows installation image")
         if let requested {
             guard let image = images.first(where: { $0.index == requested }) else {
                 throw VMError.message("The selected Windows edition is missing from this ISO.")
@@ -65,13 +64,9 @@ enum WindowsImageMetadata {
         return delegate.images
     }
 
-    static func requireBaseline(_ images: [WindowsImage], media: String) throws {
+    static func requireARM64(_ images: [WindowsImage], media: String) throws {
         guard !images.isEmpty, images.allSatisfy({ $0.architecture == WindowsImage.arm64 }) else {
             throw VMError.message("\(media) is not Windows ARM64 installation media.")
-        }
-        guard images.allSatisfy({ $0.build == WindowsImage.baselineBuild }) else {
-            let builds = Set(images.map(\.build)).sorted().map(String.init).joined(separator: ", ")
-            throw VMError.message("\(media) contains build \(builds). Use Windows 11 24H2 build 26100.")
         }
     }
 }
