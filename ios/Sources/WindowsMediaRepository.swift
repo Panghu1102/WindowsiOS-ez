@@ -82,10 +82,12 @@ struct WindowsMediaRepository: Sendable {
             try ImportCopy.file(source, to: iso, progress: copyProgress)
         }
         let inspection = try inspect(iso)
+        try Task.checkCancellation()
         let item = WindowsMedia(id: id, name: name, bytes: bytes, images: inspection.images,
                                 computedSHA256: inspection.computedSHA256,
                                 filesystem: inspection.filesystem, diagnostics: inspection.diagnostics)
         try PropertyListEncoder().encode(item).write(to: stage.appendingPathComponent("Media.plist"), options: .atomic)
+        try Task.checkCancellation()
         try fm.moveItem(at: stage, to: target)
         return item
     }

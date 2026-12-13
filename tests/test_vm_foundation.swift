@@ -3,7 +3,7 @@ import Foundation
 
 @main
 enum VMFoundationTests {
-    static func main() throws {
+    static func main() async throws {
         try presetsAndInvalidInputs()
         try downloadRecovery()
         try imageMetadata()
@@ -13,7 +13,10 @@ enum VMFoundationTests {
         try netKVMDriverValidation()
         try setupAnswer()
         try importsInboxAndPairing()
-        print("9 VM foundation test groups passed")
+        try stikDebugRequestAndReadiness()
+        try await copyCancellation()
+        try largeImportCopy()
+        print("10 VM foundation test groups passed")
     }
 
     static func presetsAndInvalidInputs() throws {
@@ -266,6 +269,7 @@ enum VMFoundationTests {
             let copy = root.appendingPathComponent("Managed.iso")
             try ImportCopy.file(iso, to: copy)
             try rejects { try ImportCopy.file(iso, to: copy) }
+            try rejects { try ImportCopy.file(imports, to: root.appendingPathComponent("directory-copy")) }
             try Data([1, 2]).write(to: copy)
             let original = try Data(contentsOf: iso)
             precondition(original == Data([7]))
@@ -275,6 +279,134 @@ enum VMFoundationTests {
             try assets.firmware.validate()
             try NetKVMDrivers.validate(from: assets.drivers)
         }
+    }
+
+    static func copyCancellation() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("cancel-source.iso")
+        let destination = root.appendingPathComponent("cancel-destination.iso")
+        guard FileManager.default.createFile(atPath: source.path, contents: nil) else {
+            throw VMError.message("Could not create the cancellation fixture.")
+        }
+        let file = try FileHandle(forUpdating: source)
+        try file.truncate(atOffset: 8 << 30)
+        try file.close()
+        let copy = Task.detached {
+            try ImportCopy.file(source, to: destination)
+        }
+        copy.cancel()
+        do {
+            try await copy.value
+            preconditionFailure("cancelled import unexpectedly completed")
+        } catch is CancellationError {
+        }
+        precondition(!FileManager.default.fileExists(atPath: destination.path),
+                     "cancelled import left an incomplete destination")
+    }
+
+    static func largeImportCopy() throws {
+        guard ProcessInfo.processInfo.environment["WINDOWSIOS_TEST_LARGE_ISO"] == "1" else { return }
+        try withTemporaryDirectory { root in
+            try rejects {
+                try ImportCopy.file(root, to: root.appendingPathComponent("invalid-copy"))
+            }
+            let sizes: [(String, UInt64)] = [
+                ("100 MB", 100_000_000),
+                ("1 GB", 1 << 30),
+                ("3.4 GB", 3_400_000_000),
+                ("4 GB", 4 << 30),
+                ("4.5 GB", 4_500_000_000),
+                ("8 GB", 8 << 30),
+            ]
+            for (label, size) in sizes {
+                let source = root.appendingPathComponent("source-\(label).iso")
+                let destination = root.appendingPathComponent("destination-\(label).iso")
+                guard FileManager.default.createFile(atPath: source.path, contents: nil) else {
+                    throw VMError.message("Could not create the sparse \(label) copy fixture.")
+                }
+                let fixture = try FileHandle(forUpdating: source)
+                try fixture.truncate(atOffset: size)
+                try fixture.seek(toOffset: 0)
+                try fixture.write(contentsOf: Data([0x49, 0x53, 0x4f]))
+                try fixture.seek(toOffset: size - 3)
+                try fixture.write(contentsOf: Data([0x45, 0x4e, 0x44]))
+                try fixture.close()
+
+                let finalProgress = ImportProgressCapture()
+                try ImportCopy.file(source, to: destination) { copied, total in
+                    finalProgress.record(copied, total)
+                }
+                let destinationSize = try regularFileSize(destination)
+                precondition(destinationSize == size, "\(label) copy size mismatch")
+                guard let last = finalProgress.last else { throw VMError.message("Copy progress was not reported.") }
+                precondition(last.0 == size && last.1 == size, "\(label) progress mismatch")
+                let copied = try FileHandle(forReadingFrom: destination)
+                let header = try copied.read(upToCount: 3)
+                precondition(header == Data([0x49, 0x53, 0x4f]))
+                try copied.seek(toOffset: size - 3)
+                let footer = try copied.read(upToCount: 3)
+                precondition(footer == Data([0x45, 0x4e, 0x44]))
+                try copied.close()
+                try FileManager.default.removeItem(at: source)
+                try FileManager.default.removeItem(at: destination)
+            }
+
+            final class ImportProgressCapture: @unchecked Sendable {
+                private let lock = NSLock()
+                private var value: (UInt64, UInt64)?
+
+                var last: (UInt64, UInt64)? {
+                    lock.lock()
+                    defer { lock.unlock() }
+                    return value
+                }
+
+                func record(_ copied: UInt64, _ total: UInt64) {
+                    lock.lock()
+                    value = (copied, total)
+                    lock.unlock()
+                }
+            }
+        }
+    }
+
+    static func stikDebugRequestAndReadiness() throws {
+        let script = Data([0xfb, 0xff])
+        guard let url = StikDebugRequest.url(bundleIdentifier: "io.example.windows", processIdentifier: 1234,
+                                             script: script),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            throw VMError.message("Could not build the StikDebug request fixture.")
+        }
+        precondition(components.scheme == "stikdebug" && components.host == "enable-jit")
+        let items = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).compactMap { item in
+            item.value.map { (item.name, $0) }
+        })
+        precondition(items["bundle-id"] == "io.example.windows")
+        precondition(items["pid"] == "1234")
+        precondition(items["script-data"] == script.base64EncodedString())
+        guard let compatibleURL = StikDebugRequest.url(bundleIdentifier: "io.example.windows",
+                                                       processIdentifier: 1234),
+              let compatibleComponents = URLComponents(url: compatibleURL, resolvingAgainstBaseURL: false) else {
+            throw VMError.message("Could not build the compatibility StikDebug request fixture.")
+        }
+        precondition(!(compatibleComponents.queryItems ?? []).contains { $0.name == "script-data" })
+        precondition(StikDebugRequest.url(bundleIdentifier: nil, processIdentifier: 1234) == nil)
+        precondition(StikDebugRequest.url(bundleIdentifier: "io.example.windows", processIdentifier: 0) == nil)
+        precondition(StikDebugRequest.isRunningInLiveContainer(environment: ["LC_HOME_PATH": "/tmp/container"]))
+        precondition(!StikDebugRequest.isRunningInLiveContainer(environment: [:]))
+        precondition(StikDebugRequest.launchStatus(opened: false).contains("Could not open StikDebug"))
+        precondition(StikDebugRequest.launchStatus(opened: true).contains("does not enable JIT"))
+
+        precondition(JITReadiness.classify(live: true, debuggerStatus: 0, activationAttempted: true) == .usable)
+        precondition(JITReadiness.classify(live: false, debuggerStatus: 0, activationAttempted: false) == .unavailable)
+        precondition(JITReadiness.classify(live: false, debuggerStatus: 1, activationAttempted: true) == .activationUnsuccessful)
+        precondition(JITReadiness.classify(live: false, debuggerStatus: -1, activationAttempted: false) == .unableToDetermine)
+        let beforeReturn = JITReadiness.classify(live: false, debuggerStatus: 0, activationAttempted: false)
+        let afterReturn = JITReadiness.classify(live: false, debuggerStatus: 1, activationAttempted: true)
+        let verified = JITReadiness.classify(live: true, debuggerStatus: 0, activationAttempted: true)
+        precondition(beforeReturn == .unavailable && afterReturn == .activationUnsuccessful && verified == .usable)
     }
 
     static func setupAnswer() throws {

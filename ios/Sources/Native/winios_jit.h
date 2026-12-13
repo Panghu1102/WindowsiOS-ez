@@ -39,6 +39,8 @@ static inline bool winios_guest_ram_fits(uint64_t requested, uint64_t budget) {
 
 void winios_jit_install_trap_handler(void);
 bool winios_jit_is_debugger_attached(void);
+/* 1 = attached, 0 = not attached, -1 = the kernel status query failed. */
+int32_t winios_jit_debugger_status(void);
 bool winios_jit_acquire(size_t bytes, uint64_t requested_ram_mib, bool detach_after);
 bool winios_jit_is_live(void);
 WinIosDualMapping winios_jit_mapping(void);

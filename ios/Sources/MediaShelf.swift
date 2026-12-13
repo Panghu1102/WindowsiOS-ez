@@ -20,6 +20,7 @@ final class MediaShelf {
         return FileManager.default.fileExists(atPath: file.path) ? file : nil
     }
     private(set) var busy = false
+    private(set) var importing = false
     private(set) var importProgress: ImportProgress?
     private(set) var restoring = true
     private(set) var writtenBytes: Int64 = 0
@@ -34,6 +35,7 @@ final class MediaShelf {
     @ObservationIgnored private lazy var session = makeSession()
     @ObservationIgnored private var loaded = false
     @ObservationIgnored private var validatingToken: UUID?
+    @ObservationIgnored private var importTask: Task<WindowsMedia, Error>?
 
     private init() {}
 
@@ -63,30 +65,43 @@ final class MediaShelf {
     func importISO(_ selection: ImportSelection) {
         guard !busy else { return }
         busy = true
+        importing = true
         error = nil
         let repository = repository
         let name = selection.url.deletingPathExtension().lastPathComponent
+        let copyProgress = progressReporter("Copying ISO")
+        let hashProgress = progressReporter("Reading ISO")
+        let task = Task.detached(priority: .userInitiated) {
+            try VMFiles.withFileAccess(selection, kind: .iso) { source in
+                try repository.store(source: source, name: name, linking: false,
+                                     copyProgress: copyProgress) { file in
+                    try WindowsISO.inspect(file, progress: hashProgress)
+                }
+            }
+        }
+        importTask = task
         Task {
             defer {
+                importTask = nil
+                importing = false
                 busy = false
                 importProgress = nil
             }
             do {
-                let copyProgress = progressReporter("Copying ISO")
-                let hashProgress = progressReporter("Reading ISO")
-                _ = try await Task.detached(priority: .userInitiated) {
-                    try VMFiles.withFileAccess(selection, kind: .iso) { source in
-                        try repository.store(source: source, name: name, linking: false,
-                                             copyProgress: copyProgress) { file in
-                            try WindowsISO.inspect(file, progress: hashProgress)
-                        }
-                    }
-                }.value
+                _ = try await task.value
                 try refresh()
+            } catch is CancellationError {
+                self.error = "ISO import cancelled. No partial image was kept."
             } catch {
                 self.error = error.localizedDescription
             }
         }
+    }
+
+    func cancelISOImport() {
+        guard importing else { return }
+        importTask?.cancel()
+        error = "Cancelling ISO import…"
     }
 
     private func progressReporter(_ label: String) -> @Sendable (UInt64, UInt64) -> Void {

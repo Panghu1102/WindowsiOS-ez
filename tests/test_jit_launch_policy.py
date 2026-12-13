@@ -73,6 +73,11 @@ check("100000000", true, false, 0x100000000n);
 check("E01", false, false, 1n);
 check("7000000000", false, true, 3n);
 check("100000000", true, true, 2n, false);
+const runner = source.slice(source.indexOf("function runScriptAndCapture"));
+const capture = {};
+runInNewContext(runner + "\ncapture.result = runScriptAndCapture(\"throw new Error('script failed')\");", {capture});
+assert.equal(capture.result.ok, false);
+assert.match(capture.result.message, /script failed/);
 """
         subprocess.run(["node", "-e", test, script], check=True)
 

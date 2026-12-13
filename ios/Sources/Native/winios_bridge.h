@@ -13,6 +13,7 @@ typedef void (^WinIOSStateCallback)(void);
 
 @property (nonatomic, readonly) BOOL isJITLive;
 @property (nonatomic, readonly) BOOL isDebuggerAttached;
+@property (nonatomic, readonly) int32_t jitDebuggerStatus;
 @property (nonatomic, readonly) BOOL isVMRunning;
 @property (nonatomic, readonly) BOOL needsRelaunchToStart;
 @property (nonatomic, readonly) BOOL isUnpacking;

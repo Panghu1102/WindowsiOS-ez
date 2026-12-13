@@ -55,7 +55,14 @@ struct MediaLibraryView: View {
                 }
             }
             if shelf.busy {
-                ImportProgressView(progress: shelf.importProgress)
+                HStack {
+                    ImportProgressView(progress: shelf.importProgress)
+                    if shelf.importing {
+                        Button("Cancel", systemImage: "xmark.circle", role: .cancel) {
+                            shelf.cancelISOImport()
+                        }
+                    }
+                }
             }
             Section("Installation media") {
                 if shelf.items.isEmpty {
@@ -287,9 +294,9 @@ struct JITStatusSection: View {
 
     var body: some View {
         Section("JIT") {
-            Label(vm.isJITLive ? "Executable self-test passed" : "JIT not ready",
-                  systemImage: vm.isJITLive ? "checkmark.circle.fill" : "exclamationmark.circle")
-                .foregroundStyle(vm.isJITLive ? Color.green : Color.orange)
+            Label(vm.jitReadiness.title,
+                  systemImage: vm.jitReadiness == .usable ? "checkmark.circle.fill" : "exclamationmark.circle")
+                .foregroundStyle(vm.jitReadiness == .usable ? Color.green : Color.orange)
             Text(vm.jitStatusText)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)

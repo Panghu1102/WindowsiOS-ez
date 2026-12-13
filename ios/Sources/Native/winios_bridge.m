@@ -241,6 +241,10 @@ static void unpack_progress_cb(uint64_t done, uint64_t total, void *opaque) {
     return winios_jit_is_debugger_attached();
 }
 
+- (int32_t)jitDebuggerStatus {
+    return winios_jit_debugger_status();
+}
+
 - (BOOL)isVMRunning {
     return _vmRunning;
 }
